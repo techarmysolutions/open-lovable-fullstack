@@ -1,6 +1,6 @@
 # Open Lovable
 
-Chat with AI to build React apps instantly. An example app made by the [Firecrawl](https://firecrawl.dev/?ref=open-lovable-github) team. For a complete cloud solution, check out [Lovable.dev](https://lovable.dev/) ❤️.
+Chat with AI to build React apps instantly. An example app made by the [Firecrawl]
 
 <img src="https://media1.giphy.com/media/v1.Y2lkPTc5MGI3NjExbmZtaHFleGRsMTNlaWNydGdianI4NGQ4dHhyZjB0d2VkcjRyeXBucCZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/ZFVLWMa6dVskQX0qu1/giphy.gif" alt="Open Lovable Demo" width="100%"/>
 
@@ -61,6 +61,129 @@ pnpm dev  # or npm run dev / yarn dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000)
+
+## Full-Stack Generator
+
+Open Lovable includes a powerful full-stack application generator that can create complete, production-ready applications with a single API call.
+
+### Features
+
+- **Frontend**: React (Vite), Next.js, Vue, Svelte, Astro
+- **Backend**: FastAPI, Express, NestJS, Django, Flask, Hono
+- **Database**: PostgreSQL, MySQL, MongoDB, SQLite, Supabase, PlanetScale
+- **Authentication**: JWT, Session, OAuth, Supabase Auth, Clerk, NextAuth
+- **Deployment**: Docker Compose, Kubernetes, Vercel, Railway, Fly.io
+
+### API Endpoints
+
+#### Generate Full-Stack Application
+
+```bash
+POST /api/generate-full-stack
+```
+
+Generate a complete full-stack application with frontend, backend, database schemas, and Docker configuration.
+
+**Example Request:**
+```json
+{
+  "config": {
+    "projectName": "my-app",
+    "description": "My awesome application",
+    "frontend": {
+      "framework": "react-vite",
+      "styling": "tailwind",
+      "stateManagement": "tanstack-query"
+    },
+    "backend": {
+      "framework": "fastapi",
+      "apiStyle": "rest"
+    },
+    "database": {
+      "type": "postgres",
+      "schema": {
+        "models": [
+          {
+            "name": "User",
+            "fields": [
+              { "name": "email", "type": "string", "required": true, "unique": true },
+              { "name": "name", "type": "string" }
+            ]
+          }
+        ]
+      },
+      "migrations": true
+    },
+    "auth": {
+      "method": "jwt"
+    },
+    "deployment": {
+      "target": "docker-compose"
+    }
+  }
+}
+```
+
+#### Generate Database Schema
+
+```bash
+POST /api/generate-schema
+```
+
+Generate SQLAlchemy models, Pydantic schemas, and Alembic migrations from a schema definition.
+
+**Example Request:**
+```json
+{
+  "databaseType": "postgres",
+  "schema": {
+    "models": [
+      {
+        "name": "Post",
+        "fields": [
+          { "name": "title", "type": "string", "required": true },
+          { "name": "content", "type": "text" },
+          { "name": "published", "type": "boolean", "default": false }
+        ],
+        "timestamps": true
+      }
+    ]
+  },
+  "options": {
+    "migrations": true,
+    "seeding": true
+  }
+}
+```
+
+### Generated Project Structure
+
+```
+my-app/
+├── frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   ├── hooks/
+│   │   ├── lib/
+│   │   └── pages/
+│   ├── package.json
+│   └── Dockerfile
+├── backend/
+│   ├── app/
+│   │   ├── api/
+│   │   ├── models/
+│   │   ├── schemas/
+│   │   └── core/
+│   ├── alembic/
+│   ├── requirements.txt
+│   └── Dockerfile
+├── nginx/
+│   ├── nginx.conf
+│   └── conf.d/
+├── docker-compose.yml
+├── .env.example
+└── README.md
+```
 
 ## License
 

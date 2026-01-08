@@ -105,7 +105,7 @@ export class E2BProvider extends SandboxProvider {
     };
   }
 
-  async writeFile(path: string, content: string): Promise<void> {
+  async writeFile(path: string, content: string | Buffer): Promise<void> {
     if (!this.sandbox) {
       throw new Error('No active sandbox');
     }
@@ -116,9 +116,23 @@ export class E2BProvider extends SandboxProvider {
     // Note: E2B SDK uses files.write() method
     if ((this.sandbox as any).files && typeof (this.sandbox as any).files.write === 'function') {
       // Use the files.write API if available
-      await (this.sandbox as any).files.write(fullPath, Buffer.from(content));
+      await (this.sandbox as any).files.write(fullPath, Buffer.isBuffer(content) ? content : Buffer.from(content));
     } else {
       // Fallback to Python code execution
+      if (Buffer.isBuffer(content)) {
+        const base64 = content.toString('base64');
+        await this.sandbox.runCode(`
+          import os
+          import base64
+
+          dir_path = os.path.dirname("${fullPath}")
+          os.makedirs(dir_path, exist_ok=True)
+
+          with open("${fullPath}", 'wb') as f:
+              f.write(base64.b64decode("${base64}"))
+          print(f"✓ Written (binary): ${fullPath}")
+        `);
+      } else {
       await this.sandbox.runCode(`
         import os
 
@@ -131,6 +145,7 @@ export class E2BProvider extends SandboxProvider {
             f.write(${JSON.stringify(content)})
         print(f"✓ Written: ${fullPath}")
       `);
+      }
     }
     
     this.existingFiles.add(path);

@@ -108,6 +108,8 @@ function AISandboxPage() {
   const [sandboxFiles, setSandboxFiles] = useState<Record<string, string>>({});
   const [hasInitialSubmission, setHasInitialSubmission] = useState<boolean>(false);
   const [fileStructure, setFileStructure] = useState<string>('');
+  const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
+  const [uploadedFileContents, setUploadedFileContents] = useState<Record<string, string>>({});
   
   const [conversationContext, setConversationContext] = useState<{
     scrapedWebsites: Array<{ url: string; content: any; timestamp: Date }>;
@@ -173,6 +175,141 @@ function AISandboxPage() {
       const urlParam = searchParams.get('url');
       const templateParam = searchParams.get('template');
       const detailsParam = searchParams.get('details');
+      const modeParam = searchParams.get('mode');
+      const filenameParam = searchParams.get('filename');
+      
+      // Check for HTML upload mode
+      if (modeParam === 'html-convert') {
+        const uploadedHtml = sessionStorage.getItem('uploadedHtml');
+        const fileName = sessionStorage.getItem('uploadedFileName') || filenameParam || 'uploaded.html';
+        const modelParam = searchParams.get('model');
+        const storedModel = modelParam || sessionStorage.getItem('selectedModel');
+        
+        if (uploadedHtml) {
+          setHasInitialSubmission(true);
+          setShowHomeScreen(false);
+          setHomeScreenFading(false);
+          
+          // Set AI model if provided
+          if (storedModel) {
+            setAiModel(storedModel);
+          }
+          
+          // Clear session storage
+          sessionStorage.removeItem('uploadedHtml');
+          sessionStorage.removeItem('uploadedFileName');
+          sessionStorage.removeItem('selectedModel');
+          
+          // Store HTML content for conversion
+          setUploadedFileContents({ [fileName]: uploadedHtml });
+          
+          // Auto-generate with HTML conversion prompt
+          setAiChatInput(`CRITICAL INSTRUCTIONS - HTML TO NEXT.JS CONVERSION:
+
+I've uploaded an HTML file (${fileName}). You MUST convert it to Next.js with ZERO modifications to the design or content.
+
+🚨 MANDATORY RULES:
+1. PRESERVE EXACT VISUAL APPEARANCE - Every pixel, color, font, spacing must be IDENTICAL
+2. DO NOT change any text content, colors, images, or layouts
+3. DO NOT add new features or "improve" the design
+4. DO NOT use default blue colors - use the EXACT colors from the HTML
+5. Convert ALL CSS styles - inline styles, <style> tags, and external CSS
+6. Keep all class names and IDs if they have associated styles
+
+CONVERSION REQUIREMENTS:
+- Extract ALL CSS from the HTML (inline, <style> tags, external stylesheets)
+- Create a complete CSS file in src/index.css with ALL extracted styles
+- Convert HTML structure to JSX (class → className, close all tags)
+- Preserve all <head> content (meta tags, fonts, etc.)
+- Keep all images with their original src paths
+- Maintain exact DOM structure and element hierarchy
+- Use custom CSS for complex styles - DO NOT force everything into Tailwind
+
+OUTPUT STRUCTURE:
+1. src/App.jsx - Main component with the HTML structure converted to JSX
+2. src/index.css - ALL CSS styles from the original HTML
+3. src/main.jsx - Entry point
+4. index.html - HTML wrapper with all meta tags from original
+
+DO NOT generate any code until you confirm you understand these requirements.`);
+          setShouldAutoGenerate(true);
+          sessionStorage.setItem('autoStart', 'true');
+          
+          return;
+        }
+      }
+
+      // Check for ZIP import mode (forwarded from home page)
+      if (modeParam === 'zip-import') {
+        const zipBase64 = sessionStorage.getItem('uploadedZipBase64');
+        const zipName = sessionStorage.getItem('uploadedZipFileName') || filenameParam || 'uploaded.zip';
+        const modelParam = searchParams.get('model');
+        const storedModel = modelParam || sessionStorage.getItem('selectedModel');
+
+        if (storedModel) {
+          setAiModel(storedModel);
+        }
+
+        if (zipBase64) {
+          setHasInitialSubmission(true);
+          setShowHomeScreen(false);
+          setHomeScreenFading(false);
+
+          // Clear session storage early to avoid re-import loops
+          sessionStorage.removeItem('uploadedZipBase64');
+          sessionStorage.removeItem('uploadedZipFileName');
+          sessionStorage.removeItem('selectedModel');
+
+          addChatMessage(`📦 Importing ${zipName} into the sandbox...`, 'system');
+
+          // Ensure sandbox exists
+          let effectiveSandbox: any = null;
+          try {
+            effectiveSandbox = await createSandbox(true);
+          } catch (e: any) {
+            addChatMessage(`Failed to create sandbox for ZIP import: ${e?.message || 'Unknown error'}`, 'system');
+            return;
+          }
+
+          try {
+            const resp = await fetch('/api/import-zip', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                zipBase64,
+                sandboxId: effectiveSandbox?.sandboxId,
+                replace: true,
+              }),
+            });
+
+            const data = await resp.json();
+            if (!resp.ok || !data?.success) {
+              throw new Error(data?.error || `Failed to import ZIP (HTTP ${resp.status})`);
+            }
+
+            // Show result based on project type
+            if (data.devServerStarted) {
+              addChatMessage(`✓ Imported ${data.framework || 'project'}: ${data.writtenFiles} files. Dev server started.`, 'system');
+            } else if (data.devServerError) {
+              addChatMessage(`⚠️ ${data.writtenFiles} files imported. ${data.devServerError}`, 'system');
+            } else {
+              addChatMessage(`✓ ZIP imported: ${data.writtenFiles} files written. Sandbox is ready to edit.`, 'system');
+            }
+
+            // Refresh file list + preview
+            setTimeout(() => {
+              fetchSandboxFiles();
+              if (iframeRef.current && effectiveSandbox?.url) {
+                iframeRef.current.src = `${effectiveSandbox.url}?t=${Date.now()}&zip=1`;
+              }
+            }, 1500);
+          } catch (e: any) {
+            addChatMessage(`ZIP import failed: ${e?.message || 'Unknown error'}`, 'system');
+          }
+
+          return;
+        }
+      }
       
       // Then check session storage as fallback
       const storedUrl = urlParam || sessionStorage.getItem('targetUrl');
@@ -269,10 +406,18 @@ function AISandboxPage() {
       try {
         if (sandboxIdParam) {
           console.log('[home] Attempting to restore sandbox:', sandboxIdParam);
-          // For now, just create a new sandbox - you could enhance this to actually restore
-          // the specific sandbox if your backend supports it
-          sandboxCreated = true;
-          await createSandbox(true);
+          // Prefer using the already-active backend sandbox (prevents wiping imported ZIP sandboxes)
+          await checkSandboxStatus();
+
+          // If not healthy/active, fall back to creating a new one
+          const statusResp = await fetch('/api/sandbox-status');
+          const statusData = await statusResp.json();
+          if (!statusData?.active || !statusData?.healthy || !statusData?.sandboxData) {
+            sandboxCreated = true;
+            await createSandbox(true);
+          } else {
+            console.log('[home] Reused active sandbox from backend status');
+          }
         } else {
           console.log('[home] No sandbox in URL, creating new sandbox automatically...');
           sandboxCreated = true;
@@ -361,16 +506,24 @@ function AISandboxPage() {
     }
   }, [chatMessages]);
 
-  // Auto-trigger generation when flag is set (from home page navigation)
+  // Auto-trigger generation when flag is set (from home page navigation or HTML upload)
   useEffect(() => {
-    if (shouldAutoGenerate && homeUrlInput && !showHomeScreen) {
+    const hasHtmlContent = Object.keys(uploadedFileContents).length > 0;
+    if (shouldAutoGenerate && (homeUrlInput || hasHtmlContent) && !showHomeScreen) {
       // Reset the flag
       setShouldAutoGenerate(false);
       
       // Trigger generation after a short delay to ensure everything is set up
       const timer = setTimeout(() => {
-        console.log('[generation] Auto-triggering generation from URL params');
-        startGeneration();
+        console.log('[generation] Auto-triggering generation', hasHtmlContent ? 'from HTML upload' : 'from URL params');
+        
+        // For HTML conversion, directly send the chat message
+        if (hasHtmlContent && aiChatInput) {
+          console.log('[generation] Sending HTML conversion prompt');
+          sendChatMessage();
+        } else {
+          startGeneration();
+        }
       }, 1000);
       
       return () => clearTimeout(timer);
@@ -981,6 +1134,13 @@ Tip: I automatically detect and install npm packages from your code imports (lik
             console.log(`[applyGeneratedCode] Packages installed: ${packagesInstalled}, refresh delay: ${refreshDelay}ms`);
             
             setTimeout(async () => {
+            // Ensure we have a valid sandbox URL
+            if (!currentSandboxData?.url) {
+              console.log('[applyGeneratedCode] No sandbox URL available, skipping refresh');
+              addChatMessage('⚠️ Preview not available - sandbox may still be initializing. Code has been applied.', 'system');
+              return;
+            }
+            
             if (iframeRef.current && currentSandboxData?.url) {
               console.log('[applyGeneratedCode] Starting iframe refresh sequence...');
               console.log('[applyGeneratedCode] Current iframe src:', iframeRef.current.src);
@@ -1018,6 +1178,11 @@ Tip: I automatically detect and install npm packages from your code imports (lik
               // Method 2: Force complete iframe recreation if direct navigation failed
               console.log('[applyGeneratedCode] Falling back to iframe recreation...');
               const parent = iframeRef.current.parentElement;
+              if (!parent) {
+                console.log('[applyGeneratedCode] No parent element found for iframe');
+                return;
+              }
+              
               const newIframe = document.createElement('iframe');
               
               // Copy attributes
@@ -1035,14 +1200,14 @@ Tip: I automatically detect and install npm packages from your code imports (lik
               
               // Add new iframe
               newIframe.src = `${currentSandboxData.url}?t=${Date.now()}&recreated=true`;
-              parent?.appendChild(newIframe);
+              parent.appendChild(newIframe);
               
               // Update ref
               (iframeRef as any).current = newIframe;
               
               console.log('[applyGeneratedCode] Iframe recreated with new content');
-            } else {
-              console.error('[applyGeneratedCode] No iframe or sandbox URL available for refresh');
+            } else if (!iframeRef.current) {
+              console.log('[applyGeneratedCode] No iframe element available yet');
             }
           }, refreshDelay); // Dynamic delay based on whether packages were installed
         }
@@ -1716,6 +1881,143 @@ Tip: I automatically detect and install npm packages from your code imports (lik
     return null;
   };
 
+  // Handle file uploads
+  const handleFilesUpload = async (files: File[]) => {
+    setUploadedFiles(prev => [...prev, ...files]);
+
+    // If the user uploads a ZIP, import it directly into the sandbox (extract + restart)
+    const zipFiles = files.filter(f => f.name.toLowerCase().endsWith('.zip'));
+    if (zipFiles.length > 0) {
+      // Currently support importing one zip at a time for predictability.
+      const zip = zipFiles[0];
+
+      addChatMessage(`📦 Importing ${zip.name} into the sandbox...`, 'system');
+
+      // Ensure we have a sandbox to import into
+      let effectiveSandbox = sandboxData;
+      if (!effectiveSandbox) {
+        try {
+          effectiveSandbox = await createSandbox(true);
+        } catch (e: any) {
+          addChatMessage(`Failed to create sandbox for ZIP import: ${e?.message || 'Unknown error'}`, 'system');
+          return;
+        }
+      }
+
+      try {
+        const form = new FormData();
+        form.append('zip', zip);
+        form.append('sandboxId', effectiveSandbox?.sandboxId || '');
+        form.append('replace', 'true');
+
+        const response = await fetch('/api/import-zip', {
+          method: 'POST',
+          body: form
+        });
+
+        const data = await response.json();
+        if (!response.ok || !data?.success) {
+          throw new Error(data?.error || `Failed to import ZIP (HTTP ${response.status})`);
+        }
+
+        // Clear uploaded file contents to avoid sending huge payloads as context
+        setUploadedFileContents({});
+
+        // Show result based on project type
+        if (data.devServerStarted) {
+          addChatMessage(`✓ Imported ${data.framework || 'project'}: ${data.writtenFiles} files. Dev server started.`, 'system');
+        } else if (data.devServerError) {
+          addChatMessage(`⚠️ ${data.writtenFiles} files imported. ${data.devServerError}`, 'system');
+        } else {
+          addChatMessage(`✓ ZIP imported: ${data.writtenFiles} files written. Your sandbox is ready to edit.`, 'system');
+        }
+
+        // Refresh file list + preview
+        setTimeout(() => {
+          fetchSandboxFiles();
+          if (iframeRef.current && effectiveSandbox?.url) {
+            iframeRef.current.src = `${effectiveSandbox.url}?t=${Date.now()}&zip=1`;
+          }
+        }, 1500);
+
+        // Don't also attempt to read the ZIP as text below
+        return;
+      } catch (e: any) {
+        addChatMessage(`ZIP import failed: ${e?.message || 'Unknown error'}`, 'system');
+        return;
+      }
+    }
+    
+    // Read file contents with promises
+    const readPromises = files.map(file => {
+      return new Promise<void>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const content = e.target?.result as string;
+          setUploadedFileContents(prev => ({
+            ...prev,
+            [file.name]: content
+          }));
+          resolve();
+        };
+        reader.onerror = () => resolve(); // Resolve even on error
+        reader.readAsText(file);
+      });
+    });
+    
+    await Promise.all(readPromises);
+    
+    // Add detailed message with file info
+    const fileList = files.map(f => {
+      const ext = f.name.split('.').pop()?.toLowerCase();
+      const type = ext === 'html' ? 'HTML' : 
+                   ext === 'css' ? 'CSS' : 
+                   ext === 'js' || ext === 'jsx' ? 'JavaScript' : 
+                   ext === 'ts' || ext === 'tsx' ? 'TypeScript' : 
+                   ext === 'json' ? 'JSON' : 
+                   'File';
+      return `${f.name} (${type}, ${(f.size / 1024).toFixed(1)}KB)`;
+    }).join('\n');
+    
+    const hasHTML = files.some(f => f.name.endsWith('.html'));
+    
+    addChatMessage(`📎 Uploaded ${files.length} file(s):\n${fileList}`, 'system');
+    
+    // Auto-suggest conversion for HTML files
+    if (hasHTML) {
+      setTimeout(() => {
+        addChatMessage('💡 I see you uploaded an HTML file! I can convert it to a React application. Just type what you want me to create, like:\n- "Convert this to React"\n- "Create a modern UI from this HTML"\n- "Build a React app with these designs"', 'system');
+      }, 500);
+    }
+  };
+
+  // Handle folder uploads
+  const handleFolderUpload = async (files: File[]) => {
+    setUploadedFiles(prev => [...prev, ...files]);
+    
+    // Read all files in folder with promises
+    const readPromises = files.map(file => {
+      return new Promise<void>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const content = e.target?.result as string;
+          const relativePath = (file as any).webkitRelativePath || file.name;
+          setUploadedFileContents(prev => ({
+            ...prev,
+            [relativePath]: content
+          }));
+          resolve();
+        };
+        reader.onerror = () => resolve();
+        reader.readAsText(file);
+      });
+    });
+    
+    await Promise.all(readPromises);
+    
+    addChatMessage(`📁 Loaded folder with ${files.length} file(s)`, 'system');
+  };
+
   const sendChatMessage = async () => {
     const message = aiChatInput.trim();
     if (!message) return;
@@ -1802,7 +2104,8 @@ Tip: I automatically detect and install npm packages from your code imports (lik
           prompt: message,
           model: aiModel,
           context: fullContext,
-          isEdit: conversationContext.appliedCode.length > 0
+          isEdit: conversationContext.appliedCode.length > 0,
+          uploadedFiles: uploadedFileContents
         })
       });
       
@@ -3852,6 +4155,8 @@ Focus on the key sections and content, making it clean and modern.`;
               onSubmit={sendChatMessage}
               placeholder="Describe what you want to build..."
               showSearchFeatures={false}
+              onFilesUpload={handleFilesUpload}
+              onFolderUpload={handleFolderUpload}
             />
           </div>
         </div>

@@ -121,7 +121,7 @@ export class VercelProvider extends SandboxProvider {
     }
   }
 
-  async writeFile(path: string, content: string): Promise<void> {
+  async writeFile(path: string, content: string | Buffer): Promise<void> {
     if (!this.sandbox) {
       throw new Error('No active sandbox');
     }
@@ -133,7 +133,7 @@ export class VercelProvider extends SandboxProvider {
     
     // Based on Vercel SDK docs, writeFiles expects path and Buffer content
     try {
-      const buffer = Buffer.from(content, 'utf-8');
+      const buffer = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf-8');
       // Writing file with buffer
       
       await this.sandbox.writeFiles([{
@@ -165,7 +165,23 @@ export class VercelProvider extends SandboxProvider {
         // Directory created
       }
       
-      // Write file using echo and redirection
+      if (Buffer.isBuffer(content)) {
+        // For binary content, use base64 + decode in shell
+        const base64 = content.toString('base64');
+        const writeResult = await this.sandbox.runCommand({
+          cmd: 'sh',
+          args: ['-c', `echo "${base64}" | base64 -d > "${fullPath}"`]
+        });
+
+        if (writeResult.exitCode === 0) {
+          this.existingFiles.add(path);
+          return;
+        }
+
+        throw new Error(`Failed to write binary file via command: ${writeResult.stderr}`);
+      }
+
+      // Write text file using echo and redirection
       const escapedContent = content
         .replace(/\\/g, '\\\\')
         .replace(/"/g, '\\"')

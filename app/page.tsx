@@ -51,6 +51,8 @@ export default function HomePage() {
   const [showInstructionsForIndex, setShowInstructionsForIndex] = useState<number | null>(null);
   const [additionalInstructions, setAdditionalInstructions] = useState<string>('');
   const [extendBrandStyles, setExtendBrandStyles] = useState<boolean>(false);
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [uploadedHtmlContent, setUploadedHtmlContent] = useState<string>('');
   const router = useRouter();
   
   // Simple URL validation
@@ -86,8 +88,20 @@ export default function HomePage() {
   const handleSubmit = async (selectedResult?: SearchResult) => {
     const inputValue = url.trim();
 
+    // Handle HTML file upload
+    if (uploadedFile && uploadedHtmlContent) {
+      // Store HTML content in sessionStorage
+      sessionStorage.setItem('uploadedHtml', uploadedHtmlContent);
+      sessionStorage.setItem('uploadedFileName', uploadedFile.name);
+      sessionStorage.setItem('selectedModel', selectedModel);
+      
+      // Navigate to generation page with HTML conversion mode
+      router.push(`/generation?mode=html-convert&filename=${encodeURIComponent(uploadedFile.name)}&model=${encodeURIComponent(selectedModel)}`);
+      return;
+    }
+
     if (!inputValue) {
-      toast.error("Please enter a URL or search term");
+      toast.error("Please enter a URL or search term, or upload an HTML file");
       return;
     }
 
@@ -185,6 +199,105 @@ export default function HomePage() {
         }, 300);
       }
     }
+  };
+
+  // Handle HTML or ZIP file upload
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.target;
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    // Allow selecting the same file again to re-trigger onChange
+    inputEl.value = '';
+
+    const lower = file.name.toLowerCase();
+
+    // ZIP flow: create sandbox + import zip, then open the editor
+    if (lower.endsWith('.zip')) {
+      const toastId = toast.loading(`Creating sandbox for ${file.name}...`);
+
+      try {
+        // Create a fresh sandbox
+        const sandboxResp = await fetch('/api/create-ai-sandbox-v2', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({})
+        });
+        const sandboxData = await sandboxResp.json();
+        if (!sandboxResp.ok || !sandboxData?.success) {
+          throw new Error(sandboxData?.error || `Failed to create sandbox (HTTP ${sandboxResp.status})`);
+        }
+
+        const sandboxId = sandboxData.sandboxId as string;
+
+        toast.loading(`Importing ${file.name} into sandbox...`, { id: toastId });
+
+        // Import zip into that sandbox
+        const form = new FormData();
+        form.append('zip', file);
+        form.append('sandboxId', sandboxId);
+        form.append('replace', 'true');
+
+        const importResp = await fetch('/api/import-zip', {
+          method: 'POST',
+          body: form,
+        });
+        const importData = await importResp.json();
+        if (!importResp.ok || !importData?.success) {
+          throw new Error(importData?.error || `Failed to import ZIP (HTTP ${importResp.status})`);
+        }
+
+        // Show result based on project type detected
+        if (importData.devServerStarted) {
+          toast.success(
+            `Imported ${importData.framework || 'project'} (${importData.writtenFiles} files). Dev server started!`, 
+            { id: toastId }
+          );
+        } else if (importData.devServerError) {
+          toast.warning(
+            `${importData.writtenFiles} files imported. ${importData.devServerError}`, 
+            { id: toastId, duration: 6000 }
+          );
+        } else {
+          toast.success(
+            `ZIP imported (${importData.writtenFiles} files). Opening editor...`, 
+            { id: toastId }
+          );
+        }
+
+        const storedModel = sessionStorage.getItem('selectedModel');
+        const modelParam = storedModel ? `&model=${encodeURIComponent(storedModel)}` : '';
+        window.location.href = `/generation?sandbox=${encodeURIComponent(sandboxId)}${modelParam}`;
+        return;
+      } catch (err: any) {
+        toast.error(err?.message || 'ZIP import failed', { id: toastId });
+        return;
+      }
+    }
+
+    // HTML flow (existing behavior)
+    if (!lower.endsWith('.html') && !lower.endsWith('.htm')) {
+      toast.error('Please upload an HTML (.html/.htm) or ZIP (.zip) file');
+      return;
+    }
+
+    setUploadedFile(file);
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const content = event.target?.result as string;
+      setUploadedHtmlContent(content);
+      toast.success(`Loaded ${file.name} - Click "Convert to Next.js" to proceed`);
+    };
+    reader.onerror = () => {
+      toast.error('Failed to read file');
+    };
+    reader.readAsText(file);
+  };
+
+  const removeUploadedFile = () => {
+    setUploadedFile(null);
+    setUploadedHtmlContent('');
   };
 
   // Perform search when user types
@@ -381,7 +494,7 @@ export default function HomePage() {
                         placeholder="Enter URL or search term..."
                         type="text"
                         value={url}
-                        disabled={isSearching}
+                        disabled={isSearching || !!uploadedFile}
                         onChange={(e) => {
                           const value = e.target.value;
                           setUrl(value);
@@ -405,6 +518,29 @@ export default function HomePage() {
                           }
                         }}
                       />
+
+                      {/* File Upload Button */}
+                      <input 
+                        type="file" 
+                        id="html-file-upload"
+                        accept=".html,.htm,.zip,application/zip"
+                        className="hidden"
+                        onChange={handleFileUpload}
+                      />
+                      {!uploadedFile && (
+                        <label 
+                          htmlFor="html-file-upload"
+                          className="cursor-pointer p-2 hover:bg-gray-100 rounded-lg transition-colors flex-shrink-0"
+                          title="Upload HTML or ZIP file"
+                        >
+                          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" className="opacity-40 hover:opacity-100 transition-opacity">
+                            <path d="M10 13V4M10 4L6 8M10 4L14 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                            <path d="M3 16H17" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                            <rect x="5" y="11" width="10" height="2" rx="1" fill="currentColor" fillOpacity="0.2"/>
+                          </svg>
+                        </label>
+                      )}
+
                       <div
                         onClick={(e) => {
                           e.preventDefault();
@@ -415,14 +551,83 @@ export default function HomePage() {
                         className={isSearching ? 'pointer-events-none' : ''}
                       >
                         <HeroInputSubmitButton 
-                          dirty={url.length > 0} 
-                          buttonText={isURL(url) ? 'Scrape Site' : 'Search'} 
+                          dirty={url.length > 0 || !!uploadedFile} 
+                          buttonText={uploadedFile ? 'Convert to Next.js' : isURL(url) ? 'Scrape Site' : 'Search'} 
                           disabled={isSearching}
                         />
                       </div>
                     </>
                   )}
                 </div>
+
+                {/* Uploaded File Display */}
+                {uploadedFile && (
+                  <div className="px-[28px] pb-4">
+                    <div className="flex items-center gap-3 px-4 py-3 bg-orange-50 border border-orange-200 rounded-lg">
+                      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" className="flex-shrink-0 text-orange-500">
+                        <path d="M6 2H11L14 5V16C14 17.1046 13.1046 18 12 18H6C4.89543 18 4 17.1046 4 16V4C4 2.89543 4.89543 2 6 2Z" stroke="currentColor" strokeWidth="1.5"/>
+                        <path d="M11 2V5H14" stroke="currentColor" strokeWidth="1.5"/>
+                        <path d="M7 10H11M7 13H11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                      </svg>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-gray-900 truncate">{uploadedFile.name}</p>
+                        <p className="text-xs text-gray-500">{(uploadedFile.size / 1024).toFixed(1)} KB • Ready to convert</p>
+                      </div>
+                      <button
+                        onClick={removeUploadedFile}
+                        className="flex-shrink-0 p-1 hover:bg-orange-100 rounded transition-colors"
+                        title="Remove file"
+                      >
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" className="text-gray-500">
+                          <path d="M4 4L12 12M12 4L4 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Model Selection for Uploaded HTML Files */}
+                {uploadedFile && (
+                  <div className="px-[28px] pb-[28px]">
+                    <div className="border-t border-gray-100 bg-white pt-4">
+                      <div className="mb-3">
+                        <label className="block text-xs font-medium text-gray-700 mb-2">
+                          AI Model
+                        </label>
+                        <div className="grid grid-cols-2 gap-2">
+                          {models.map((model) => (
+                            <button
+                              key={model.id}
+                              onClick={() => setSelectedModel(model.id)}
+                              className={`
+                                px-3 py-2 text-xs font-medium rounded-lg border transition-all
+                                ${selectedModel === model.id
+                                  ? 'bg-orange-50 border-orange-500 text-orange-700'
+                                  : 'bg-white border-gray-200 text-gray-700 hover:border-gray-300'
+                                }
+                              `}
+                            >
+                              {model.name}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      
+                      <div className="text-xs text-gray-500 mt-3 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                        <div className="flex gap-2">
+                          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" className="flex-shrink-0 text-blue-500 mt-0.5">
+                            <circle cx="8" cy="8" r="7" stroke="currentColor" strokeWidth="1.5"/>
+                            <path d="M8 4V8L10.5 10.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                          </svg>
+                          <div>
+                            <strong className="text-blue-700">HTML Conversion Mode:</strong>
+                            <p className="mt-1 text-blue-600">Your HTML will be converted to Next.js with full CSS preservation, maintaining all visual styling and layout.</p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Options Section - Only show when valid URL */}
                 <div className={`overflow-hidden transition-all duration-500 ease-in-out ${

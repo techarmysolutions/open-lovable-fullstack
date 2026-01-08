@@ -90,14 +90,26 @@ declare global {
 
 export async function POST(request: NextRequest) {
   try {
-    const { prompt, model = 'openai/gpt-oss-20b', context, isEdit = false } = await request.json();
+    const body = await request.json();
+    const { prompt, model = appConfig.ai.defaultModel, context, isEdit = false } = body as any;
+    const uploadedFiles = (body as any)?.uploadedFiles && typeof (body as any).uploadedFiles === 'object'
+      ? ((body as any).uploadedFiles as Record<string, string>)
+      : undefined;
     
     console.log('[generate-ai-code-stream] Received request:');
-    console.log('[generate-ai-code-stream] - prompt:', prompt);
+    console.log('[generate-ai-code-stream] - prompt:', prompt?.substring(0, 200) + '...');
     console.log('[generate-ai-code-stream] - isEdit:', isEdit);
     console.log('[generate-ai-code-stream] - context.sandboxId:', context?.sandboxId);
     console.log('[generate-ai-code-stream] - context.currentFiles:', context?.currentFiles ? Object.keys(context.currentFiles) : 'none');
     console.log('[generate-ai-code-stream] - currentFiles count:', context?.currentFiles ? Object.keys(context.currentFiles).length : 0);
+    console.log('[generate-ai-code-stream] - uploadedFiles:', uploadedFiles ? Object.keys(uploadedFiles) : 'none');
+    console.log('[generate-ai-code-stream] - uploadedFiles count:', uploadedFiles ? Object.keys(uploadedFiles).length : 0);
+    
+    if (uploadedFiles && Object.keys(uploadedFiles).length > 0) {
+      Object.entries(uploadedFiles).forEach(([path, content]) => {
+        console.log(`[generate-ai-code-stream] - File "${path}": ${typeof content === 'string' ? content.length : 0} characters`);
+      });
+    }
     
     // Initialize conversation state if not exists
     if (!global.conversationState) {
@@ -578,6 +590,44 @@ Remember: You are a SURGEON making a precise incision, not an artist repainting 
         // Build system prompt with conversation awareness
         let systemPrompt = `You are an expert React developer with perfect memory of the conversation. You maintain context across messages and remember scraped websites, generated components, and applied code. Generate clean, modern React code for Vite applications.
 ${conversationContext}
+
+${uploadedFiles && Object.keys(uploadedFiles).length > 0 ? `
+📎 UPLOADED FILES CONTEXT:
+The user has uploaded ${Object.keys(uploadedFiles).length} file(s) to provide context:
+${Object.entries(uploadedFiles).map(([path, content]) => {
+  const isHTML = path.toLowerCase().endsWith('.html');
+  const isCSS = path.toLowerCase().endsWith('.css');
+  // Don't truncate HTML/CSS files - we need ALL the content for accurate conversion
+  const maxLength = (isHTML || isCSS) ? 50000 : 5000;
+  const preview = content.length > maxLength ? content.substring(0, maxLength) + '\n... (truncated, but full content is available)' : content;
+  
+  return `
+File: ${path}${isHTML ? ' (HTML - CONVERT TO REACT WITH EXACT PRESERVATION)' : isCSS ? ' (CSS - PRESERVE ALL STYLES)' : ''}
+\`\`\`${isHTML ? 'html' : isCSS ? 'css' : ''}
+${preview}
+\`\`\`
+${isHTML ? `
+🚨 CRITICAL HTML CONVERSION RULES:
+- Extract EVERY CSS rule from <style> tags, inline styles, and linked stylesheets
+- Create src/index.css with ALL extracted CSS exactly as-is
+- Convert HTML to JSX: class → className, self-close tags, wrap in components
+- DO NOT change colors, fonts, spacing, or any visual properties
+- DO NOT add Tailwind classes unless the original HTML used them
+- DO NOT "improve" or "modernize" the design
+- Preserve exact DOM structure and all attributes
+- Keep all images, links, and meta tags from <head>
+- The result must look IDENTICAL to the original HTML when rendered
+` : ''}
+`;
+}).join('\n')}
+
+IMPORTANT INSTRUCTIONS FOR UPLOADED FILES:
+- HTML files: Convert to React/Next.js with ZERO visual changes
+- Extract all CSS to a separate file, do not lose any styles
+- Use the EXACT colors, fonts, and spacing from the original
+- Create proper React component structure but maintain identical appearance
+- DO NOT use default blue or any colors not in the original HTML
+` : ''}
 
 🚨 CRITICAL RULES - YOUR MOST IMPORTANT INSTRUCTIONS:
 1. **DO EXACTLY WHAT IS ASKED - NOTHING MORE, NOTHING LESS**

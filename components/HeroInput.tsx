@@ -9,6 +9,8 @@ interface HeroInputProps {
   placeholder?: string;
   className?: string;
   showSearchFeatures?: boolean;
+  onFilesUpload?: (files: File[]) => void;
+  onFolderUpload?: (files: File[]) => void;
 }
 
 function isURL(str: string): boolean {
@@ -23,11 +25,16 @@ export default function HeroInput({
   onSubmit, 
   placeholder = "Describe what you want to build...",
   className = "",
-  showSearchFeatures = true
+  showSearchFeatures = true,
+  onFilesUpload,
+  onFolderUpload
 }: HeroInputProps) {
   const [isFocused, setIsFocused] = useState(false);
   const [showTiles, setShowTiles] = useState(false);
+  const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const isURLInput = showSearchFeatures ? isURL(value) : false;
 
   // Reset textarea height when value changes (especially when cleared)
@@ -50,6 +57,30 @@ export default function HeroInput({
       e.preventDefault();
       onSubmit();
     }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length > 0) {
+      setUploadedFiles(prev => [...prev, ...files]);
+      if (onFilesUpload) {
+        onFilesUpload(files);
+      }
+    }
+  };
+
+  const handleFolderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length > 0) {
+      setUploadedFiles(prev => [...prev, ...files]);
+      if (onFolderUpload) {
+        onFolderUpload(files);
+      }
+    }
+  };
+
+  const removeFile = (index: number) => {
+    setUploadedFiles(prev => prev.filter((_, i) => i !== index));
   };
 
   return (
@@ -131,7 +162,76 @@ export default function HeroInput({
           />
         </label>
 
-        <div className="p-10 flex justify-end items-center relative">
+        {/* Uploaded Files Display */}
+        {uploadedFiles.length > 0 && (
+          <div className="px-16 pb-12 flex flex-wrap gap-8">
+            {uploadedFiles.map((file, index) => (
+              <div
+                key={index}
+                className="inline-flex items-center gap-6 px-10 py-6 bg-black-alpha-4 rounded-8 text-label-small"
+              >
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M7 1V13M7 1L3 5M7 1L11 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                </svg>
+                <span className="text-black-alpha-72 max-w-[200px] truncate">{file.name}</span>
+                <button
+                  onClick={() => removeFile(index)}
+                  className="ml-4 opacity-60 hover:opacity-100 transition-opacity"
+                >
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M3 3L9 9M9 3L3 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                  </svg>
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="p-10 flex justify-between items-center relative">
+          {/* File Upload Buttons */}
+          <div className="flex gap-8">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={handleFileChange}
+              accept="*/*"
+            />
+            <input
+              ref={folderInputRef}
+              type="file"
+              multiple
+              /* @ts-expect-error - non-standard attribute supported by Chromium-based browsers */
+              webkitdirectory=""
+              directory=""
+              className="hidden"
+              onChange={handleFolderChange}
+            />
+            
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="p-8 hover:bg-black-alpha-4 rounded-8 transition-colors"
+              title="Upload files"
+            >
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M9 13V4M9 4L5 8M9 4L13 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                <path d="M3 16H15" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+              </svg>
+            </button>
+            
+            <button
+              onClick={() => folderInputRef.current?.click()}
+              className="p-8 hover:bg-black-alpha-4 rounded-8 transition-colors"
+              title="Upload folder"
+            >
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M2 6V14C2 15.1046 2.89543 16 4 16H14C15.1046 16 16 15.1046 16 14V7C16 5.89543 15.1046 5 14 5H9L7 3H4C2.89543 3 2 3.89543 2 5V6Z" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                <path d="M9 11V8M9 8L7 10M9 8L11 10" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"/>
+              </svg>
+            </button>
+          </div>
+
           <button
             onClick={onSubmit}
             disabled={!value.trim()}

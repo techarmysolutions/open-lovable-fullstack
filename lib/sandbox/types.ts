@@ -43,7 +43,7 @@ export abstract class SandboxProvider {
 
   abstract createSandbox(): Promise<SandboxInfo>;
   abstract runCommand(command: string): Promise<CommandResult>;
-  abstract writeFile(path: string, content: string): Promise<void>;
+  abstract writeFile(path: string, content: string | Buffer): Promise<void>;
   abstract readFile(path: string): Promise<string>;
   abstract listFiles(directory?: string): Promise<string[]>;
   abstract installPackages(packages: string[]): Promise<CommandResult>;
