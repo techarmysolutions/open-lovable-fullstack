@@ -1057,3 +1057,69 @@ app/
 │   └── generate-schema/
 │       └── route.ts                     # POST/GET schema generation
 ```
+
+---
+
+## GitHub Integration Module
+
+Complete GitHub import/export system for seamless repository management.
+
+### Architecture
+
+```
+
+                    GITHUB INTEGRATION                           
+
+                                                                 
+                          
+    GitHubService    RepoImporter                       
+    (API Client)         (Clone/Fetch)                      
+                          
+                                                               
+                          
+                                                              
+                                                              
+         
+    RepoExporter         FolderScanner    ProjectLoader  
+    (Push/Create)        (Local Files)      (Sandbox)    
+         
+                                                                 
+-
+                              
+                              
+
+                      API ENDPOINTS                              
+
+  /api/github/auth         - OAuth & token validation            
+  /api/github/repos        - List, search, create repos          
+  /api/github/import       - Import repositories                 
+  /api/github/export       - Export to GitHub                    
+  /api/project/open        - Open projects from any source       
+  /api/project/files       - Manage project files                
+  /api/project/scan-folder - Scan local folders                  
+
+```
+
+### File Structure
+
+```
+lib/github/
+ index.ts              # Module exports
+ types.ts              # All type definitions (700+ lines)
+ github-service.ts     # GitHub API client (900+ lines)
+ repo-importer.ts      # Import from GitHub/URL/ZIP (600+ lines)
+ repo-exporter.ts      # Export to GitHub/ZIP/Local (700+ lines)
+ folder-scanner.ts     # Local folder scanning (500+ lines)
+ project-loader.ts     # Load projects into sandbox (400+ lines)
+
+app/api/
+ github/
+    auth/route.ts     # OAuth flow, token validation
+    repos/route.ts    # Repository management
+    import/route.ts   # Import operations
+    export/route.ts   # Export operations
+ project/
+     open/route.ts     # Open projects from any source
+     files/route.ts    # File operations
+     scan-folder/route.ts # Local folder scanning
+```
